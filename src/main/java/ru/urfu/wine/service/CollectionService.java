@@ -1,0 +1,135 @@
+package ru.urfu.wine.service;
+
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import ru.urfu.wine.domain.Bottle;
+import ru.urfu.wine.domain.Collector;
+import ru.urfu.wine.domain.Purchase;
+import ru.urfu.wine.domain.Winery;
+import ru.urfu.wine.repository.AuthenticityCertificateRepository;
+import ru.urfu.wine.repository.BottleRepository;
+import ru.urfu.wine.repository.CollectorRepository;
+import ru.urfu.wine.repository.PurchaseRepository;
+import ru.urfu.wine.repository.WineryRepository;
+import ru.urfu.wine.web.ApiModels.*;
+
+import jakarta.persistence.criteria.Predicate;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+@Service
+@Transactional(readOnly = true)
+public class CollectionService {
+    private final WineryRepository wineries;
+    private final CollectorRepository collectors;
+    private final BottleRepository bottles;
+    private final AuthenticityCertificateRepository certificates;
+    private final PurchaseRepository purchases;
+
+    public CollectionService(WineryRepository wineries, CollectorRepository collectors,
+                             BottleRepository bottles, AuthenticityCertificateRepository certificates,
+                             PurchaseRepository purchases) {
+        this.wineries = wineries;
+        this.collectors = collectors;
+        this.bottles = bottles;
+        this.certificates = certificates;
+        this.purchases = purchases;
+    }
+
+    public List<WineryView> listWineries() {
+        return wineries.findAll(Sort.by("id")).stream().map(WineryView::from).toList();
+    }
+
+    @Transactional
+    public WineryView createWinery(NewWinery request) {
+        return WineryView.from(wineries.save(new Winery(request.name().strip(), request.country().strip())));
+    }
+
+    public List<CollectorView> listCollectors() {
+        return collectors.findAll(Sort.by("id")).stream().map(CollectorView::from).toList();
+    }
+
+    @Transactional
+    public CollectorView createCollector(NewCollector request) {
+        Collector collector = new Collector(request.fullName().strip(),
+                request.email().toLowerCase(Locale.ROOT));
+        return CollectorView.from(collectors.save(collector));
+    }
+
+    @Transactional
+    public BottleView createBottle(NewBottle request) {
+        Winery winery = wineries.findById(request.wineryId())
+                .orElseThrow(() -> new NotFoundException("Винодельня не найдена"));
+        Bottle bottle = new Bottle(winery, request.wineName().strip(), request.vintage(),
+                request.volumeMl(), request.certificateNumber().strip(), request.issuedOn());
+        return BottleView.from(bottles.saveAndFlush(bottle));
+    }
+
+    public BottleView getBottle(long id) {
+        return BottleView.from(findBottle(id));
+    }
+
+    public CertificateView getCertificate(long bottleId) {
+        return certificates.findById(bottleId)
+                .map(CertificateView::from)
+                .orElseThrow(() -> new NotFoundException("Сертификат бутылки не найден"));
+    }
+
+    public List<BottleView> searchBottles(Long wineryId, Integer vintage, String country) {
+        Specification<Bottle> filters = (root, query, cb) -> {
+            root.fetch("winery");
+            root.fetch("certificate");
+            List<Predicate> conditions = new ArrayList<>();
+            if (wineryId != null) {
+                conditions.add(cb.equal(root.get("winery").get("id"), wineryId));
+            }
+            if (vintage != null) {
+                conditions.add(cb.equal(root.get("vintage"), vintage));
+            }
+            if (country != null && !country.isBlank()) {
+                conditions.add(cb.equal(cb.lower(root.get("winery").get("country")),
+                        cb.lower(cb.literal(country.strip()))));
+            }
+            return cb.and(conditions.toArray(Predicate[]::new));
+        };
+        return bottles.findAll(filters, Sort.by("id")).stream().map(BottleView::from).toList();
+    }
+
+    @Transactional
+    public PurchaseView createPurchase(NewPurchase request) {
+        Collector collector = findCollector(request.collectorId());
+        Bottle bottle = findBottle(request.bottleId());
+        if (request.purchasedOn().isBefore(bottle.getCertificate().getIssuedOn())) {
+            throw new IllegalArgumentException("Дата покупки раньше даты выдачи сертификата");
+        }
+        Purchase purchase = new Purchase(collector, bottle, request.purchasedOn(), request.price());
+        return PurchaseView.from(purchases.saveAndFlush(purchase));
+    }
+
+    public List<PurchaseView> purchasesInPeriod(LocalDate from, LocalDate to) {
+        if (to.isBefore(from)) {
+            throw new IllegalArgumentException("Конец периода раньше его начала");
+        }
+        return purchases.findInPeriod(from, to).stream().map(PurchaseView::from).toList();
+    }
+
+    public PurchaseSummary summarizePurchases(long collectorId) {
+        findCollector(collectorId);
+        PurchaseRepository.PurchaseTotals totals = purchases.summarize(collectorId);
+        return new PurchaseSummary(collectorId, totals.getPurchaseCount(), totals.getTotalPrice());
+    }
+
+    private Collector findCollector(long id) {
+        return collectors.findById(id)
+                .orElseThrow(() -> new NotFoundException("Коллекционер не найден"));
+    }
+
+    private Bottle findBottle(long id) {
+        return bottles.findById(id)
+                .orElseThrow(() -> new NotFoundException("Бутылка не найдена"));
+    }
+}
