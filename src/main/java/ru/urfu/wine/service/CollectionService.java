@@ -1,7 +1,6 @@
 package ru.urfu.wine.service;
 
 import org.springframework.data.domain.Sort;
-import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import ru.urfu.wine.domain.Bottle;
@@ -15,7 +14,11 @@ import ru.urfu.wine.repository.PurchaseRepository;
 import ru.urfu.wine.repository.WineryRepository;
 import ru.urfu.wine.web.ApiModels.*;
 
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.criteria.CriteriaBuilder;
+import jakarta.persistence.criteria.CriteriaQuery;
 import jakarta.persistence.criteria.Predicate;
+import jakarta.persistence.criteria.Root;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -29,15 +32,17 @@ public class CollectionService {
     private final BottleRepository bottles;
     private final AuthenticityCertificateRepository certificates;
     private final PurchaseRepository purchases;
+    private final EntityManager entityManager;
 
     public CollectionService(WineryRepository wineries, CollectorRepository collectors,
                              BottleRepository bottles, AuthenticityCertificateRepository certificates,
-                             PurchaseRepository purchases) {
+                             PurchaseRepository purchases, EntityManager entityManager) {
         this.wineries = wineries;
         this.collectors = collectors;
         this.bottles = bottles;
         this.certificates = certificates;
         this.purchases = purchases;
+        this.entityManager = entityManager;
     }
 
     public List<WineryView> listWineries() {
@@ -79,24 +84,35 @@ public class CollectionService {
                 .orElseThrow(() -> new NotFoundException("Сертификат бутылки не найден"));
     }
 
+    public CertificateView getCertificateByNumber(String number) {
+        return certificates.findByCertificateNumber(number)
+                .map(CertificateView::from)
+                .orElseThrow(() -> new NotFoundException("Сертификат не найден"));
+    }
+
     public List<BottleView> searchBottles(Long wineryId, Integer vintage, String country) {
-        Specification<Bottle> filters = (root, query, cb) -> {
-            root.fetch("winery");
-            root.fetch("certificate");
-            List<Predicate> conditions = new ArrayList<>();
-            if (wineryId != null) {
-                conditions.add(cb.equal(root.get("winery").get("id"), wineryId));
-            }
-            if (vintage != null) {
-                conditions.add(cb.equal(root.get("vintage"), vintage));
-            }
-            if (country != null && !country.isBlank()) {
-                conditions.add(cb.equal(cb.lower(root.get("winery").get("country")),
-                        cb.lower(cb.literal(country.strip()))));
-            }
-            return cb.and(conditions.toArray(Predicate[]::new));
-        };
-        return bottles.findAll(filters, Sort.by("id")).stream().map(BottleView::from).toList();
+        CriteriaBuilder builder = entityManager.getCriteriaBuilder();
+        CriteriaQuery<Bottle> query = builder.createQuery(Bottle.class);
+        Root<Bottle> bottle = query.from(Bottle.class);
+        bottle.fetch("winery");
+        bottle.fetch("certificate");
+
+        List<Predicate> conditions = new ArrayList<>();
+        if (wineryId != null) {
+            conditions.add(builder.equal(bottle.get("winery").get("id"), wineryId));
+        }
+        if (vintage != null) {
+            conditions.add(builder.equal(bottle.get("vintage"), vintage));
+        }
+        if (country != null && !country.isBlank()) {
+            conditions.add(builder.equal(builder.lower(bottle.get("winery").get("country")),
+                    builder.lower(builder.literal(country.strip()))));
+        }
+        query.select(bottle)
+                .where(conditions.toArray(Predicate[]::new))
+                .orderBy(builder.asc(bottle.get("id")));
+
+        return entityManager.createQuery(query).getResultList().stream().map(BottleView::from).toList();
     }
 
     @Transactional

@@ -18,6 +18,9 @@ GET {{baseUrl}}/api/bottles/1
 ### Сертификат отдельно
 GET {{baseUrl}}/api/bottles/1/certificate
 
+### Поиск сертификата по номеру, запрос из имени метода
+GET {{baseUrl}}/api/certificates?number=DEMO-001
+
 ### Покупки за период, включая граничные даты
 GET {{baseUrl}}/api/purchases?from=2024-03-10&to=2024-04-02
 

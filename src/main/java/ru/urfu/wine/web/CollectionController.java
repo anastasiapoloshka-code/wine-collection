@@ -64,6 +64,11 @@ public class CollectionController {
         return service.getCertificate(id);
     }
 
+    @GetMapping("/certificates")
+    public CertificateView certificateByNumber(@RequestParam String number) {
+        return service.getCertificateByNumber(number);
+    }
+
     @GetMapping("/purchases")
     public List<PurchaseView> purchases(
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
